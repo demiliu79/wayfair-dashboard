@@ -5,7 +5,7 @@ echo ==============================================
 echo   Wayfair Dashboard - automatic update
 echo ==============================================
 py -3.12 update_dashboard.py
-if errorlevel 1 echo Update check did not complete; trying the local version.
+if errorlevel 1 echo Update check did not complete; starting the local version.
 py -3.12 -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 (
   echo Dependency installation failed. Check Python 3.12 and your network.
