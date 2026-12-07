@@ -1,38 +1,17 @@
-# Wayfair 智能运营数据看板
+# Wayfair 智能运营数据看板 · 本机版
 
-这是本机运行版。看板程序代码公开托管在 GitHub；业务数据仅保存在使用者自己的电脑上。
+## 固定看板网址
+启动后在浏览器打开： http://127.0.0.1:8766/
 
-## 启动方式
+## 首次启用自动更新
+将本仓库的 `update_dashboard.py` 与新版 `启动看板.cmd` 放到本机 `WayfairInventoryDashboard` 文件夹中，替换原启动脚本一次。以后每次启动时会自动检查 GitHub 版本清单并更新程序。
 
-1. Windows 安装 Python 3.12（安装时勾选 Python Launcher / `py`）。
-2. 双击 `启动看板.cmd`。
-3. 浏览器打开固定地址：`http://127.0.0.1:8766/`。
-4. 使用期间保持命令窗口运行；关闭窗口会停止本机服务。
+## 更新策略
+- 只更新白名单中的程序文件和 HTML 页面。
+- 下载后逐个校验 SHA-256，全部校验通过才替换。
+- 不读取、不上传、不覆盖、不删除 `data/`、`data/store.json`、`data/screenshots/`、导入的 Excel/CSV、以及本地构建元数据。
+- GitHub 网络不可用时跳过更新，继续启动本机已有版本。
+- 发布新版本后，关闭旧的黑色命令窗口，再双击启动脚本；网址保持不变。
 
-## 自动更新
-
-启动脚本会先运行 `update_dashboard.py`，从本仓库读取 `update_manifest.json`，下载程序文件并校验 SHA-256，然后启动服务。更新只在启动时应用；发布新版本后，关闭旧窗口并再次双击启动脚本即可使用新版本。网络暂时不可用时，会继续启动本机已有版本。
-
-自动更新只允许覆盖程序文件和看板前端文件，不会下载、覆盖或删除 `data/`、截图、导入的报表、`outputs/build_metadata.json` 或其他本地业务数据。订单、库存、广告、退款和价格数据不会上传到 GitHub。
-
-## 数据位置
-
-- `data/store.json`：本机导入数据的持久化文件。
-- `data/screenshots/`：本机保存的辅助截图。
-- `outputs/wayfair_inventory_dashboard.html`：看板前端程序文件。
-
-`data/`、截图、业务报表、压缩包和本机生成的构建元数据均不属于公开仓库内容。
-
-## 依赖和验证
-
-```bat
-py -3.12 -m pip install -r requirements.txt
-node validate_dashboard_js.mjs
-py -3.12 -m py_compile dashboard_server.py build_combined_dashboard.py update_dashboard.py
-```
-
-订单数据 CSV 模板只提供字段标题，不包含真实订单记录。
-
-## 隐私边界
-
-本仓库仅存放看板程序代码、静态界面、更新器、依赖声明和不含业务记录的导入模板。不要将真实 Excel/CSV 报表、`data/store.json`、截图或含业务数据的构建产物提交到 GitHub。
+## 本机数据
+所有业务数据保存在使用者电脑的 `data/store.json`。公开仓库只保存看板程序、更新器、静态页面、依赖声明和不含业务记录的模板。
