@@ -36,7 +36,10 @@ def main() -> int:
             if len(expected)!=64 or any(c not in "0123456789abcdef" for c in expected): raise ValueError(f"Invalid SHA-256: {relative}")
             url=f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}/{quote(download_path,safe='/')}"
             payload=get_bytes(url)
-            if entry.get("encoding")=="gzip+base64":
+            if entry.get("encoding")=="lzma+base64":
+                import base64,lzma
+                payload=lzma.decompress(base64.b64decode(payload))
+            elif entry.get("encoding")=="gzip+base64":
                 import base64,gzip
                 payload=gzip.decompress(base64.b64decode(payload))
             if hashlib.sha256(payload).hexdigest()!=expected: raise ValueError(f"SHA-256 mismatch: {relative}")
