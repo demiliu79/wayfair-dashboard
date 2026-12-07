@@ -1,0 +1,16 @@
+{
+  "version": "1.0.3",
+  "repository": "demiliu79/wayfair-dashboard",
+  "branch": "main",
+  "files": [
+    {"path": "dashboard_server.py", "sha256": "cf427811b8e102fc9798779d0e1bc858285386ec090cc691f84316fb6e6c7b78"},
+    {"path": "build_combined_dashboard.py", "sha256": "de87febdb244e29ae3fd6ef59dcc165fda290658ceb0385cec13e0af92b550ba"},
+    {"path": "validate_dashboard_js.mjs", "sha256": "e3c3e0558987a8b5565f1c5e75ebb50d3cb1764a68c4f1d2d8e0d1a6e1976e8d"},
+    {"path": "requirements.txt", "sha256": "d93f44c003a023ea8d7b311ea8bd47d53f10a3764f101b91896b438862a43401"},
+    {"path": "update_dashboard.py", "sha256": "d0d815b190728188e80c0d29c2cf9ae63d58a8f85ca44ba18e92eafa3b270f78"},
+    {"path": "README.md", "sha256": "b508ae53f027b3dba7358ffd33ce2ad019cdbe967b2ea7b75f8bd94793fbe1ca"},
+    {"path": "CHANGELOG.md", "sha256": "570a476f02d400fbbbc571ef7124e28ff41272f488f8d7af07dfad77e21f7969"},
+    {"path": "订单CSV导入模板.csv", "sha256": "68af9861e3791b099a39835c0d2884fac323d6f40ecaf6bc3d468813f34bb61d"},
+    {"path": "outputs/wayfair_inventory_dashboard.html", "sha256": "d2f6becbad5c6fe0a29123094df4d64d63c1d3a069502e1ec14539e56560d8b2"}
+  ]
+}
