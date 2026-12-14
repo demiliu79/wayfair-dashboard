@@ -1,15 +1,42 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "repository": "demiliu79/wayfair-dashboard",
   "branch": "main",
   "files": [
-    {"path":"dashboard_server.py","download_path":"dashboard_server.py","sha256":"de4592d84a61fea9bb1bac0ec39c533e7ef6af1898c4bbe27316fc76dcb4d913"},
-    {"path":"build_combined_dashboard.py","download_path":"build_combined_dashboard.py","sha256":"1f925e1fd61ab9c3a7189fc272535225c4faac331cbb0caf52881fc970b54827"},
-    {"path":"validate_dashboard_js.mjs","download_path":"validate_dashboard_js.mjs","sha256":"d3482a79c6834f525367dfeff4ad75fa9a46156b3634aba509af2ebeef08424e"},
-    {"path":"requirements.txt","download_path":"requirements.txt","sha256":"d93f44c003a023ea8d7b311ea8bd47d53f10a3764f101b91896b438862a43401"},
-    {"path":"update_dashboard.py","download_path":"update_dashboard.py","sha256":"f303256d80558482de8b51064e3de02b8adf576c98af010bb5ea98cc213dda40"},
-    {"path":"README.md","download_path":"README.md","sha256":"3df4e10ea69b8be87c3fa1fca1aeba410336a9cdf10277ae75467a895b508da8"},
-    {"path":"启动看板.cmd","download_path":"启动看板.cmd","sha256":"4d83aca86fe28fc6e319cefc0b2a699c5cddf8a1c04b74e965c0788ef6371f08"},
-    {"path":"outputs/wayfair_inventory_dashboard.html","download_path":"artifacts/wayfair_inventory_dashboard.html.gz.b64","encoding":"gzip+base64","sha256":"c49f5cfc600f759dfe2d13e012de408e0a7d1fc566ef94e7059bc49dc68d7e93"}
+    {
+      "path": "dashboard_server.py",
+      "download_path": "dashboard_server.py",
+      "sha256": "0b6db354d9f2f1096283edd3fce282240541ac0c0c2d5e0492080ff69f9cf6f8"
+    },
+    {
+      "path": "build_combined_dashboard.py",
+      "download_path": "build_combined_dashboard.py",
+      "sha256": "8cb350d265b077aa53d5f127c0787a5dae779c3e675a265bde753f503f3e5091"
+    },
+    {
+      "path": "validate_dashboard_js.mjs",
+      "download_path": "validate_dashboard_js.mjs",
+      "sha256": "02ea4013147cae7cf1d96a90011bb88a6ea049c1e358a1f7b591a62e1445f49e"
+    },
+    {
+      "path": "requirements.txt",
+      "download_path": "requirements.txt",
+      "sha256": "d93f44c003a023ea8d7b311ea8bd47d53f10a3764f101b91896b438862a43401"
+    },
+    {
+      "path": "update_dashboard.py",
+      "download_path": "update_dashboard.py",
+      "sha256": "2f71074a4510a1c81607ae58c0b6ae4fed178af4f490d3d1e73986043ee23a83"
+    },
+    {
+      "path": "README.md",
+      "download_path": "README.md",
+      "sha256": "46b9c4898fb8a0ec4004fd81691df7bf37fcc7b57ad34158f37cb7db172a7e08"
+    },
+    {
+      "path": "启动看板.cmd",
+      "download_path": "启动看板.cmd",
+      "sha256": "e32722bdc9e8ca2bcec22f68fc0b702f260ea18d4a054da6a4ddefa4ac55c826"
+    }
   ]
 }
