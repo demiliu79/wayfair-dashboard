@@ -18,6 +18,8 @@ jobs:
         with:
           node-version: '20'
       - name: Compile Python files
-        run: python -m py_compile dashboard_server.py build_combined_dashboard.py update_dashboard.py
-      - name: Validate dashboard JavaScript and required modules
+        run: python -m py_compile dashboard_server.py build_combined_dashboard.py update_dashboard.py test_data_access.py
+      - name: Test local data access, safe recovery and CSV month merge
+        run: python test_data_access.py
+      - name: Validate dashboard UI patch and JavaScript
         run: node validate_dashboard_js.mjs
