@@ -134,7 +134,7 @@ def month_key(value):
     if value is None: return ""
     if isinstance(value,(datetime.datetime,datetime.date)): return value.strftime("%Y-%m")
     text=str(value).strip()
-    match=re.match(r"^(\\d{4})[-/](\\d{1,2})",text)
+    match=re.match(r"^(\d{4})[-/](\d{1,2})",text)
     if match:
         month=int(match.group(2))
         return f"{match.group(1)}-{month:02d}" if 1<=month<=12 else ""
@@ -187,7 +187,7 @@ def import_file(source, filename, raw):
             mapping={}
             for sheet,rows in sheets.items():
                 low=sheet.lower()
-                if re.match(r"^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?|1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月)(?:[\\s_\\-]|订单|$)",low):
+                if re.match(r"^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?|1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月)(?:[\s_\-]|订单|$)",low):
                     inv[sheet]=rows
                 elif "aging" in low or "库龄" in sheet.lower() or "age" in low:
                     aging.extend([{"_sheet":sheet,**r} for r in rows])
@@ -233,7 +233,7 @@ def dashboard_html_bytes():
     old_card='<div class="importcard"><h3>完整 库存和订单.xlsx 导入</h3><p>自动识别 1月订单–12月订单、仓库分类、All Inventory、类目运营对照表、Castlegate Inventory、dropship库龄、castlegate库龄；订单按月份替换，未上传月份保留。库存和库龄快照完整替换。</p><input type="file" data-source="inventory_orders" accept=".xlsx,.xlsm"><div class="filemsg">尚未选择文件</div></div>'
     csv_card='<div class="importcard"><h3>订单明细 CSV 导入</h3><p>按 PO Date 自动归档为 YYYY-MM；只替换 CSV 中出现的月份，未上传月份保留，不覆盖库存快照、库龄或映射。字段模板：订单CSV导入模板.csv。</p><input type="file" data-source="inventory_orders" accept=".csv" multiple><div class="filemsg">可选择一个或多个订单 CSV</div></div>'
     if "订单明细 CSV 导入" not in html:
-        html=html.replace(old_card,old_card+"\\n"+csv_card)
+        html=html.replace(old_card,old_card+chr(10)+csv_card)
     old_fetch="let r=await fetch('/api/data');if(!r.ok)throw Error('HTTP '+r.status);store=await r.json();"
     new_fetch="let r=await fetch('/api/data',{cache:'no-store'});let payload=await r.json();if(!r.ok||payload.ok===false)throw Error(payload.error||('HTTP '+r.status));store=payload;"
     html=html.replace(old_fetch,new_fetch)
