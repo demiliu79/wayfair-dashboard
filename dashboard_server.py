@@ -6,7 +6,7 @@ from urllib.parse import urlparse, unquote
 import json, csv, io, os, re, mimetypes, datetime, hashlib, math, shutil, threading, traceback
 from collections import Counter
 from urllib.parse import parse_qs
-VERSION='1.0.5'
+VERSION='1.0.6'
 STORE_LOCK=threading.RLock()
 
 try:
@@ -160,60 +160,89 @@ def rows_for_sheets(sheets):
 
 ORDER_DATES=["PO Date","Order Date","Order Created Date","Date","订单日期","日期"]
 ORDER_IDS=["PO Number","PO #","Order Number","Order ID","Purchase Order Number","Purchase Order","订单号"]
-CHANNEL_FIELDS=["Store Name","Store","Order Channel","Sales Channel","Channel","渠道","店铺","店铺名称"]
+CHANNEL_FIELDS=["Fulfillment Channel","Order Channel","Channel","渠道"]
 LINE_FIELDS=["PO Line ID","PO Line Number","Order Line ID","Order Line Number","Line Item ID","Line ID","Line Number"]
 def field(row, aliases):
-    k=first_key(row,aliases)
-    return str(row.get(k) or "").strip() if k is not None else ""
+    for alias in aliases:
+        k=first_key(row,[alias])
+        if k is not None and row.get(k) is not None and str(row[k]).strip(): return str(row[k]).strip()
+    return ""
+def channel_name(value):
+    token=re.sub(r"[^a-z]","",str(value).lower())
+    if "castlegate" in token or token=="cg": return "CastleGate"
+    if "dropship" in token or token=="ds": return "Dropship"
+    return ""
 def row_channel(row):
-    return str(row.get("_order_channel") or field(row,CHANNEL_FIELDS)).strip()
+    return channel_name(row.get("_order_channel")) or channel_name(field(row,CHANNEL_FIELDS)) or channel_name(row.get("_source_file","")) or channel_name(field(row,["Supplier","Warehouse Type","Store Name"])) or str(row.get("_order_channel") or field(row,CHANNEL_FIELDS) or field(row,["Store Name"])).strip()
+def order_date(value):
+    value=str(value).strip()
+    for fmt in ("%Y-%m-%d","%m/%d/%Y","%Y/%m/%d","%m/%d/%y","%Y.%m.%d"):
+        try: return datetime.datetime.strptime(value.split("T")[0].split(" ")[0],fmt).date().isoformat()
+        except ValueError: pass
+    return ""
 def order_sig(row):
-    # Exact business-row comparison, independent of source filename and field order.
     obj={re.sub(r"[^\w]+|_","",str(k).lower()):str(v).strip() for k,v in row.items() if not str(k).startswith("_") and v is not None and str(v).strip()}
     return json.dumps(obj,sort_keys=True,ensure_ascii=False)
 def line_key(row):
     po=field(row,ORDER_IDS); line=field(row,LINE_FIELDS)
-    return (row_channel(row).casefold(),po,line) if po and line else None
+    if line and po: return (row_channel(row).casefold(),po,"line",line)
+    sku=field(row,["Item Number","Part Number","SKU"])
+    if po and sku: return (row_channel(row).casefold(),po,"item",sku)
+    return None
 def is_order_rows(rows):
     return bool(rows and first_key(rows[0],ORDER_DATES) and first_key(rows[0],ORDER_IDS))
+def normalize_order(row,filename,channel=""):
+    date=order_date(field(row,ORDER_DATES))
+    po=field(row,ORDER_IDS)
+    if not date or not po: raise ValueError("订单行缺少有效 PO Date 或 PO Number")
+    ch=channel_name(channel) or channel.strip() or channel_name(filename) or row_channel(row)
+    if not ch: raise ValueError("请填写订单履约渠道 CastleGate / Dropship")
+    item=dict(row)
+    item["PO Date"]=date; item["PO Number"]=po; item["Fulfillment Channel"]=ch
+    item["_order_channel"]=ch; item["_source_file"]=filename
+    if not field(item,["Part Number"]): item["Part Number"]=field(row,["Item Number","SKU"])
+    if not field(item,["Country"]): item["Country"]=field(row,["Destination Country"])
+    if not field(item,["Region"]): item["Region"]=field(row,["Ship To State","Customer State"])
+    if not field(item,["Store Name"]): item["Store Name"]=ch
+    return item
 def merge_order_rows(src, rows, filename, channel=""):
     if not rows: raise ValueError("没有订单明细")
     inv=src.setdefault("monthly_orders",{})
     grouped={}
     for row in rows:
-        month=month_key(field(row,ORDER_DATES))
-        if not month or not field(row,ORDER_IDS): raise ValueError("订单行缺少有效订单日期或订单号，请核对字段")
-        ch=channel.strip() or row_channel(row)
-        if not ch: raise ValueError("请在订单文件下填写渠道名称（如 CastleGate、Dropship），或确保文件有 Store Name / Channel 列")
-        item=dict(row); item["_order_channel"]=ch; item["_source_file"]=filename
-        if not field(item,CHANNEL_FIELDS): item["Store Name"]=ch
-        grouped.setdefault(month,[]).append(item)
+        item=normalize_order(row,filename,channel)
+        grouped.setdefault(item["PO Date"][:7],[]).append(item)
     added=updated=duplicates=0
     for month,newrows in grouped.items():
-        # Bring dated legacy records into their canonical month; do not remove undated legacy data.
         existing=[]
         for bucket in list(inv):
-            old=inv[bucket]; keep=[]
-            for row in old:
+            keep=[]
+            for row in inv[bucket]:
                 oldmonth=month_key(field(row,ORDER_DATES)) or (bucket if re.fullmatch(r"\d{4}-\d{2}",bucket) else "")
-                if oldmonth==month: existing.append(row)
+                if oldmonth==month:
+                    # Normalize legacy rows only when the existing date and identifier are valid.
+                    try: row=normalize_order(row,row.get("_source_file",""),row_channel(row))
+                    except ValueError: pass
+                    existing.append(row)
                 else: keep.append(row)
             if keep: inv[bucket]=keep
             else: inv.pop(bucket,None)
-        idx={key:i for i,r in enumerate(existing) if (key:=line_key(r))}
-        counts=Counter((row_channel(r).casefold(),order_sig(r)) for r in existing if not line_key(r))
+        oldcounts=Counter(line_key(r) for r in existing if line_key(r))
+        newcounts=Counter(line_key(r) for r in newrows if line_key(r))
+        idx={line_key(r):i for i,r in enumerate(existing) if line_key(r) and oldcounts[line_key(r)]==1}
+        counts=Counter((row_channel(r).casefold(),order_sig(r)) for r in existing)
         incoming_counts=Counter()
         for r in newrows:
             key=line_key(r)
-            if key:
-                if key in idx:
-                    i=idx[key]
-                    if order_sig(existing[i])==order_sig(r): duplicates+=1
-                    else: existing[i]=r; updated+=1
-                else: idx[key]=len(existing); existing.append(r); added+=1
+            if key and newcounts[key]==1 and oldcounts[key]==1:
+                i=idx[key]
+                if order_sig(existing[i])==order_sig(r): duplicates+=1
+                else: existing[i]=r; updated+=1
             else:
                 sig=(row_channel(r).casefold(),order_sig(r)); incoming_counts[sig]+=1
                 if incoming_counts[sig]<=counts[sig]: duplicates+=1
+                elif key and oldcounts[key] and (oldcounts[key]>1 or newcounts[key]>1):
+                    raise ValueError("同渠道同 PO / 商品存在多条不同记录且无唯一行号，请核对后再导入；本文件未保存")
                 else: existing.append(r); added+=1
         inv[month]=existing
     src["files"]=list(dict.fromkeys(src.get("files",[])+[filename]))
@@ -322,7 +351,7 @@ def dashboard_html_bytes():
     html=html.replace("本机服务响应异常：","本机数据读取失败：")
 
     # Update the existing page in memory; keep all existing modules and local HTML.
-    html=re.sub(r'<h3>订单明细 CSV 导入</h3>.*?<div class="filemsg">.*?</div>', '<h3>多渠道订单 CSV / Excel 合并导入</h3><p>可同时选择两份以上订单明细。按订单日期归档，同月不同渠道累加；有订单行号时更新同一行，否则仅排除完全相同记录。库存、库龄及历史订单保留。</p><input type="file" data-source="orders" accept=".csv,.xlsx,.xlsm" multiple><div class="filemsg">请选择订单文件（Ctrl / Shift 多选）</div><div id="orderChannels"></div>',html,count=1,flags=re.S)
+    html=re.sub(r'<h3>订单明细 CSV 导入</h3>.*?<div class="filemsg">.*?</div>', '<h3>多渠道订单 CSV / Excel 合并导入</h3><p>可同时选择两份以上订单明细。按订单日期归档，同月不同渠道累加；按履约渠道、PO Number、订单行号或唯一 Item Number 合并，重复记录不累加。库存、库龄及历史订单保留。</p><input type="file" data-source="orders" accept=".csv,.xlsx,.xlsm" multiple><div class="filemsg">请选择订单文件（Ctrl / Shift 多选）</div><div id="orderChannels"></div>',html,count=1,flags=re.S)
     start=html.find("async function postFile(")
     end=html.find("$('#uploadScreenshots').addEventListener",start)
     if start>=0 and end>=0:
@@ -338,10 +367,10 @@ def dashboard_html_bytes():
 function orderChannelFields(){
  let input=document.querySelector('input[data-source="orders"]'), box=document.getElementById('orderChannels');if(!input||!box)return;
  box.replaceChildren();
- for(let file of input.files){let label=document.createElement('label');label.style.display='block';label.style.margin='6px 0';label.textContent=file.name+' 渠道（可选，优先读取报表 Store Name / Channel）：';let field=document.createElement('input');field.type='text';field.placeholder='如 CastleGate / Dropship';field.style.width='180px';label.append(field);box.append(label)}
+ for(let file of input.files){let label=document.createElement('label');label.style.display='block';label.style.margin='6px 0';label.textContent=file.name+' 履约渠道（自动识别，可修改）：';let field=document.createElement('input');field.type='text';field.value=/castlegate/i.test(file.name)?'CastleGate':/dropship/i.test(file.name)?'Dropship':'';field.placeholder='如 CastleGate / Dropship';field.style.width='180px';label.append(field);box.append(label)}
 }
 $('#importAll').addEventListener('click',async()=>{
- let btn=$('#importAll'), status=$('#importStatus'), inputs=$('input[data-source]'), channels=[...document.querySelectorAll('#orderChannels input')];
+ let btn=$('#importAll'), status=$('#importStatus'), inputs=Array.from(document.querySelectorAll('input[data-source]')), channels=[...document.querySelectorAll('#orderChannels input')];
  let jobs=inputs.flatMap(input=>[...input.files].map((file,i)=>[input.dataset.source,file,input.dataset.source==='orders'?(channels[i]?.value||''):'']));
  if(!jobs.length){status.textContent='请先选择源文件';return}
  btn.disabled=true;let successes=[],failures=[];
@@ -354,8 +383,13 @@ $('#importAll').addEventListener('click',async()=>{
  if(!failures.length){inputs.forEach(i=>{i.value='';i.nextElementSibling.textContent='已提交导入'});orderChannelFields()}
  }finally{btn.disabled=false}
 });
-$('input[data-source]').forEach(i=>i.addEventListener('change',()=>{i.nextElementSibling.textContent=[...i.files].map(f=>f.name).join('；')||'尚未选择文件';if(i.dataset.source==='orders')orderChannelFields()}));
+Array.from(document.querySelectorAll('input[data-source]')).forEach(i=>i.addEventListener('change',()=>{i.nextElementSibling.textContent=[...i.files].map(f=>f.name).join('；')||'尚未选择文件';if(i.dataset.source==='orders')orderChannelFields()}));
 ''' + html[end:]
+    html=html.replace("source.family)/i.test(k)","source.family|fulfillment.channel)/i.test(k)")
+    html=html.replace("keys.filter(k=>/(","keys.sort((a,b)=>(b==='Fulfillment Channel')-(a==='Fulfillment Channel')).filter(k=>/(")
+    html=html.replace("const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];","const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];")
+    html=html.replace("同月不同渠道累加","同月不同履约渠道累加")
+    html=html.replace("选择一个或多个文件后执行导入","V1.0.6 · 选择一个或多个文件后执行导入")
     return html.encode("utf-8")
 
 class Handler(SimpleHTTPRequestHandler):
