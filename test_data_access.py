@@ -53,7 +53,7 @@ try:
         w=Workbook(); sh=w.active; sh.title=title; sh.append(headers); sh.append(values)
         buf=BytesIO(); w.save(buf); w.close(); return buf.getvalue()
     cg=make_export(["Supplier","Order ID","Store Name","PO Number","PO Date","Country","Item Number","SKU","Quantity","Wholesale Price","Sales Channel"],["Test CG","test-1","SingleChannel","TEST-CG-1","01/05/2026","US","TEST-A","TEST-SKU",2,10,"Other"],"CastleGate_SC_Export")
-    ds=make_export(["Warehouse Name","Store Name","PO Number","PO Date","Item Number","SKU","Quantity","Wholesale Price","Destination Country","Sales Channel"],["Test warehouse","Wayfair","TEST-DS-1","01/06/2026","TEST-A","TEST-SKU",1,20,"Other"],"Dropship_PO_Export")
+    ds=make_export(["Warehouse Name","Store Name","PO Number","PO Date","Item Number","SKU","Quantity","Wholesale Price","Destination Country","Sales Channel"],["Test warehouse","Wayfair","TEST-DS-1","01/06/2026","TEST-A","TEST-SKU",1,20,"US","Other"],"Dropship_PO_Export")
     check(mod.import_file("orders","CastleGate_SC_Export.xlsx",cg)["added"]==1,"CastleGate workbook accepted")
     check(mod.import_file("orders","Dropship_PO_Export.xlsx",ds)["added"]==1,"Dropship workbook accepted")
     check(mod.import_file("orders","CastleGate_SC_Export.xlsx",cg)["duplicates"]==1,"repeat CastleGate dedup")
