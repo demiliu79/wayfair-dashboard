@@ -10,7 +10,7 @@ if not STORE.exists():
     raise SystemExit(0)
 data=json.loads(STORE.read_text(encoding="utf-8"))
 sources=data.get("sources",{}); inv=sources.get("inventory_orders",{}); ad=sources.get("advertising",{})
-meta={"version":"1.0.4","built_at":datetime.datetime.now().isoformat(timespec="seconds"),
+meta={"version":"1.0.6","built_at":datetime.datetime.now().isoformat(timespec="seconds"),
       "advertising_rows":len(ad.get("rows",[])),
       "inventory_order_months":len(inv.get("monthly_orders",{})),
       "inventory_rows":len(inv.get("inventory",[])),
