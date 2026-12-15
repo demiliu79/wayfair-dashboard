@@ -124,6 +124,7 @@ def parse_xlsx(raw):
                 item[h]=clean(row[i] if i<len(row) else None)
             rows.append(item)
         sheets[ws.title]=rows
+    wb.close()
     return sheets
 
 def first_key(row, aliases):
@@ -382,7 +383,7 @@ class Handler(SimpleHTTPRequestHandler):
                     summary={k:{"rows":len(v.get("rows",[])),"files":v.get("files",[])} for k,v in sources.items() if isinstance(v,dict)}
                     summary["inventory_orders"]={"order_months":len(inv.get("monthly_orders",{})),"order_rows":sum(len(x) for x in inv.get("monthly_orders",{}).values()),"inventory_rows":len(inv.get("inventory",[])),"aging_rows":len(inv.get("aging",[])),"files":inv.get("files",[])}
                     summary["advertising"]={"rows":len(ad.get("rows",[])),"files":ad.get("files",[])}
-                    return self.send_json({"ok":True,"version":VERSION,"store_exists":STORE.exists(),"store_bytes":STORE.stat().st_size if STORE.exists() else 0,"updated_at":store.get("updated_at"),"sources":summary,"recovery_notice":store.get("recovery_notice")})
+                    return self.send_json({"ok":True,"version":VERSION,"store_path":str(STORE),"store_exists":STORE.exists(),"store_bytes":STORE.stat().st_size if STORE.exists() else 0,"updated_at":store.get("updated_at"),"sources":summary,"recovery_notice":store.get("recovery_notice")})
                 return self.send_json(store)
             except Exception as e:
                 return self.send_json({"ok":False,"error":str(e),"store_exists":STORE.exists(),"store_path":str(STORE)},500)
