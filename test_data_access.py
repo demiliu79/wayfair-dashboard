@@ -34,6 +34,19 @@ try:
     check(set(source["monthly_orders"])=={"2026-10","2026-11","2026-12"},"CSV should preserve unuploaded months")
     check(source["inventory"][0]["SKU"]=="keep" and source["aging"][0]["SKU"]=="age","CSV must preserve inventory and aging")
     check(source["mappings"]["m"][0]["Warehouse"]=="keep","CSV must preserve mappings")
+    csv2=b"PO Date,PO Number,Store Name,Quantity\n2026-12-01,PO-2,CastleGate,3\n2026-12-02,PO-3,CastleGate,1\n"
+    csv3=b"PO Date,PO Number,Store Name,Quantity\n2026-12-01,PO-2,Dropship,2\n"
+    check(mod.import_file("orders","cg.csv",csv2)["added"]==2,"first channel added")
+    check(mod.import_file("orders","ds.csv",csv3)["added"]==1,"second channel added")
+    check(mod.import_file("orders","cg-copy.csv",csv2)["duplicates"]==2,"repeat file must not double count")
+    src=mod.load_store()["sources"]["inventory_orders"]
+    check(len(src["monthly_orders"]["2026-12"])==4,"same month channels must accumulate")
+    check(src["inventory"][0]["SKU"]=="keep","inventory survives multi-channel import")
+    from openpyxl import Workbook
+    wb=Workbook(); ws=wb.active; ws.append(["PO Date","PO Number","Quantity"]); ws.append(["2026-12-03","PO-4",1])
+    buffer=BytesIO(); wb.save(buffer); wb.close()
+    check(mod.import_file("orders","third.xlsx",buffer.getvalue(),"Third channel")["added"]==1,"Excel channel override")
+    check(len(mod.load_store()["sources"]["inventory_orders"]["monthly_orders"]["2026-12"])==5,"third channel retained")
     mod.STORE.write_text("{broken",encoding="utf-8")
     recovered=mod.load_store()
     check("recovery_notice" in recovered and list(mod.DATA.glob("store-corrupt-*.json")),"corrupt store must be preserved and backup restored")
