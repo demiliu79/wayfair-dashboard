@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
       - name: Compile Python files
         run: python -m py_compile dashboard_server.py build_combined_dashboard.py update_dashboard.py test_data_access.py
       - name: Test local data access, safe recovery and CSV month merge
