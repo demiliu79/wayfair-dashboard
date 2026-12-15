@@ -1,17 +1,17 @@
 {
-  "version": "1.0.5",
+  "version": "1.0.6",
   "repository": "demiliu79/wayfair-dashboard",
   "branch": "main",
   "files": [
     {
       "path": "dashboard_server.py",
       "download_path": "dashboard_server.py",
-      "sha256": "053db69a218a022984cf1eca0b963624aeda60e44386e26afe8d9450cfef9f7b"
+      "sha256": "11381c8726b35f1a79017f20fcb743ef2088f65426db85fcdee6f7c3ce96925d"
     },
     {
       "path": "build_combined_dashboard.py",
       "download_path": "build_combined_dashboard.py",
-      "sha256": "8cb350d265b077aa53d5f127c0787a5dae779c3e675a265bde753f503f3e5091"
+      "sha256": "15524da0bddfb8e8fb9a5147ecc64b17797d022e8ec6b727ef94b6b10b698a77"
     },
     {
       "path": "validate_dashboard_js.mjs",
@@ -31,7 +31,7 @@
     {
       "path": "README.md",
       "download_path": "README.md",
-      "sha256": "60afeb654212e86fd6b6b459066e871a5ac8d5235b7897771244e961fbad6cd4"
+      "sha256": "d6dc1331a9e0b94929b2cfb0396eeaed2c404f36ef234f757198f77e845ecb3d"
     },
     {
       "path": "启动看板.cmd",
