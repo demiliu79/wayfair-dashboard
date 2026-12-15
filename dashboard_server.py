@@ -3,7 +3,11 @@
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-import json, csv, io, os, re, mimetypes, datetime, hashlib, math, shutil
+import json, csv, io, os, re, mimetypes, datetime, hashlib, math, shutil, threading, traceback
+from collections import Counter
+from urllib.parse import parse_qs
+VERSION='1.0.5'
+STORE_LOCK=threading.RLock()
 
 try:
     from openpyxl import load_workbook
@@ -88,7 +92,10 @@ def clean(v):
     return str(v)
 
 def parse_csv(raw):
-    text=raw.decode("utf-8-sig",errors="replace")
+    try: text=raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try: text=raw.decode("gb18030")
+        except UnicodeDecodeError: raise ValueError("CSV 编码不支持，请另存为 UTF-8 CSV")
     try: dialect=csv.Sniffer().sniff(text[:4096],delimiters=",\t;")
     except Exception: dialect=csv.excel
     rows=list(csv.DictReader(io.StringIO(text),dialect=dialect))
@@ -120,9 +127,9 @@ def parse_xlsx(raw):
     return sheets
 
 def first_key(row, aliases):
-    lookup={re.sub(r"[^a-z0-9]+","",str(k).lower()):k for k in row}
+    lookup={re.sub(r"[^\w]+|_","",str(k).lower()):k for k in row}
     for a in aliases:
-        k=lookup.get(re.sub(r"[^a-z0-9]+","",a.lower()))
+        k=lookup.get(re.sub(r"[^\w]+|_","",a.lower()))
         if k is not None: return k
     return None
 
@@ -149,7 +156,69 @@ def identity_key(row):
 def rows_for_sheets(sheets):
     return [{"_sheet":s,**r} for s,rows in sheets.items() for r in rows]
 
-def import_file(source, filename, raw):
+
+ORDER_DATES=["PO Date","Order Date","Order Created Date","Date","订单日期","日期"]
+ORDER_IDS=["PO Number","PO #","Order Number","Order ID","Purchase Order Number","Purchase Order","订单号"]
+CHANNEL_FIELDS=["Store Name","Store","Order Channel","Sales Channel","Channel","渠道","店铺","店铺名称"]
+LINE_FIELDS=["PO Line ID","PO Line Number","Order Line ID","Order Line Number","Line Item ID","Line ID","Line Number"]
+def field(row, aliases):
+    k=first_key(row,aliases)
+    return str(row.get(k) or "").strip() if k is not None else ""
+def row_channel(row):
+    return str(row.get("_order_channel") or field(row,CHANNEL_FIELDS)).strip()
+def order_sig(row):
+    # Exact business-row comparison, independent of source filename and field order.
+    obj={re.sub(r"[^\w]+|_","",str(k).lower()):str(v).strip() for k,v in row.items() if not str(k).startswith("_") and v is not None and str(v).strip()}
+    return json.dumps(obj,sort_keys=True,ensure_ascii=False)
+def line_key(row):
+    po=field(row,ORDER_IDS); line=field(row,LINE_FIELDS)
+    return (row_channel(row).casefold(),po,line) if po and line else None
+def is_order_rows(rows):
+    return bool(rows and first_key(rows[0],ORDER_DATES) and first_key(rows[0],ORDER_IDS))
+def merge_order_rows(src, rows, filename, channel=""):
+    if not rows: raise ValueError("没有订单明细")
+    inv=src.setdefault("monthly_orders",{})
+    grouped={}
+    for row in rows:
+        month=month_key(field(row,ORDER_DATES))
+        if not month or not field(row,ORDER_IDS): raise ValueError("订单行缺少有效订单日期或订单号，请核对字段")
+        ch=channel.strip() or row_channel(row)
+        if not ch: raise ValueError("请在订单文件下填写渠道名称（如 CastleGate、Dropship），或确保文件有 Store Name / Channel 列")
+        item=dict(row); item["_order_channel"]=ch; item["_source_file"]=filename
+        if not field(item,CHANNEL_FIELDS): item["Store Name"]=ch
+        grouped.setdefault(month,[]).append(item)
+    added=updated=duplicates=0
+    for month,newrows in grouped.items():
+        # Bring dated legacy records into their canonical month; do not remove undated legacy data.
+        existing=[]
+        for bucket in list(inv):
+            old=inv[bucket]; keep=[]
+            for row in old:
+                oldmonth=month_key(field(row,ORDER_DATES)) or (bucket if re.fullmatch(r"\d{4}-\d{2}",bucket) else "")
+                if oldmonth==month: existing.append(row)
+                else: keep.append(row)
+            if keep: inv[bucket]=keep
+            else: inv.pop(bucket,None)
+        idx={key:i for i,r in enumerate(existing) if (key:=line_key(r))}
+        counts=Counter((row_channel(r).casefold(),order_sig(r)) for r in existing if not line_key(r))
+        incoming_counts=Counter()
+        for r in newrows:
+            key=line_key(r)
+            if key:
+                if key in idx:
+                    i=idx[key]
+                    if order_sig(existing[i])==order_sig(r): duplicates+=1
+                    else: existing[i]=r; updated+=1
+                else: idx[key]=len(existing); existing.append(r); added+=1
+            else:
+                sig=(row_channel(r).casefold(),order_sig(r)); incoming_counts[sig]+=1
+                if incoming_counts[sig]<=counts[sig]: duplicates+=1
+                else: existing.append(r); added+=1
+        inv[month]=existing
+    src["files"]=list(dict.fromkeys(src.get("files",[])+[filename]))
+    return {"added":added,"updated":updated,"duplicates":duplicates,"months":sorted(grouped)}
+
+def import_file(source, filename, raw, channel=''):
     store=load_store()
     ext=Path(filename).suffix.lower()
     if source in ("price_change","price_competitiveness") and ext not in (".xlsx",".xlsm"):
@@ -167,6 +236,13 @@ def import_file(source, filename, raw):
     else:
         raise ValueError("不支持的文件类型")
 
+    if source=="orders" or (source=="inventory_orders" and (ext==".csv" or (len(sheets)==1 and any(is_order_rows(rows) for rows in sheets.values())))):
+        src=store["sources"].setdefault("inventory_orders",{"rows":[],"files":[]})
+        orders=[r for rows in sheets.values() if is_order_rows(rows) for r in rows]
+        if not orders: raise ValueError("未找到含订单日期和订单号的明细表；库存报表请选择库存入口")
+        stats=merge_order_rows(src,orders,filename,channel)
+        saved=save_store(store)
+        return {"source":"orders","filename":filename,"rows":len(orders),"updated_at":saved["updated_at"],**stats}
     src=store["sources"].setdefault(source,{"rows":[],"files":[]})
     if source=="inventory_orders":
         inv=src.setdefault("monthly_orders",{})
@@ -193,14 +269,18 @@ def import_file(source, filename, raw):
                     aging.extend([{"_sheet":sheet,**r} for r in rows])
                 elif "inventory" in low or "库存" in sheet.lower() or "castlegate" in low:
                     snapshot.extend([{"_sheet":sheet,**r} for r in rows])
+                elif len(sheets)==1 and rows and first_key(rows[0],["SKU","Part Number","WEL","SPU","Supplier Part Number"]) and first_key(rows[0],["Available Quantity","Available Inventory","On Hand","On Hand Quantity","Inventory Quantity","Quantity Available","Available to Sell","ATS","库存数量"]):
+                    snapshot.extend([{"_sheet":sheet,**r} for r in rows])
                 elif "mapping" in low or "对照" in sheet or "warehouse" in low or "仓库" in sheet:
                     mapping[sheet]=rows
                 else:
+                    if len(sheets)==1: raise ValueError("无法识别此 Excel 的数据类型，请核对工作表名称与表头；原有数据未变更")
                     mapping[sheet]=rows
-            src["sheets"]=sheets
-            src["inventory"]=snapshot
-            src["aging"]=aging
-            src["mappings"]=mapping
+            # Partial exports must not clear unrelated snapshots.
+            src.setdefault("sheets",{}).update(sheets)
+            if snapshot: src["inventory"]=snapshot
+            if aging: src["aging"]=aging
+            if mapping: src.setdefault("mappings",{}).update(mapping)
         src["files"]=list(dict.fromkeys(src.get("files",[])+[filename]))
     elif source=="advertising":
         kind="Keyword" if re.search(r"kw|keyword",filename,re.I) else "Product"
@@ -214,9 +294,10 @@ def import_file(source, filename, raw):
             else: kindrow=kind
             r["_report_type"]=kindrow; r["_source_file"]=filename
             incoming.append(r)
-        dates={date_key(r) for r in incoming if date_key(r)}
+        if not incoming: raise ValueError("没有可导入的 Product 或 Keyword 广告记录")
+        pairs={(r.get("_report_type"),date_key(r)) for r in incoming if date_key(r)}
         old=src.setdefault("rows",[])
-        old=[r for r in old if not (r.get("_report_type") in set(x.get("_report_type") for x in incoming) and date_key(r) in dates)]
+        old=[r for r in old if (r.get("_report_type"),date_key(r)) not in pairs]
         src["rows"]=old+incoming
         src["files"]=list(dict.fromkeys(src.get("files",[])+[filename]))
     elif source in ("price_change","refunds","incident_return","price_competitiveness"):
@@ -238,6 +319,42 @@ def dashboard_html_bytes():
     new_fetch="let r=await fetch('/api/data',{cache:'no-store'});let payload=await r.json();if(!r.ok||payload.ok===false)throw Error(payload.error||('HTTP '+r.status));store=payload;"
     html=html.replace(old_fetch,new_fetch)
     html=html.replace("本机服务响应异常：","本机数据读取失败：")
+
+    # Update the existing page in memory; keep all existing modules and local HTML.
+    html=re.sub(r'<h3>订单明细 CSV 导入</h3>.*?<div class="filemsg">.*?</div>', '<h3>多渠道订单 CSV / Excel 合并导入</h3><p>可同时选择两份以上订单明细。按订单日期归档，同月不同渠道累加；有订单行号时更新同一行，否则仅排除完全相同记录。库存、库龄及历史订单保留。</p><input type="file" data-source="orders" accept=".csv,.xlsx,.xlsm" multiple><div class="filemsg">请选择订单文件（Ctrl / Shift 多选）</div><div id="orderChannels"></div>',html,count=1,flags=re.S)
+    start=html.find("async function postFile(")
+    end=html.find("$('#uploadScreenshots').addEventListener",start)
+    if start>=0 and end>=0:
+        html=html[:start]+'''async function postFile(source,file,channel=''){
+ let payload;
+ try{payload=await file.arrayBuffer()}catch(e){throw Error('读取所选文件失败，请重新选择文件：'+e.message)}
+ let r;
+ try{r=await fetch('/api/import/'+encodeURIComponent(source)+'?filename='+encodeURIComponent(file.name)+'&channel='+encodeURIComponent(channel),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:payload,cache:'no-store'})}
+ catch(e){let connected=false;try{connected=(await fetch('/api/health',{cache:'no-store'})).ok}catch(_){};throw Error(connected?'上传连接中断，服务仍在线。请确认文件已下载到本机且未被移动，重新选择文件；如仍失败请查看黑色窗口。':'本机服务连接中断，请保持启动窗口打开并重新启动看板。')}
+ let j;try{j=await r.json()}catch(e){throw Error('服务返回非 JSON 响应，HTTP '+r.status+'；请检查启动窗口')}
+ if(!r.ok||!j.ok)throw Error(j.error||('HTTP '+r.status));return j;
+}
+function orderChannelFields(){
+ let input=document.querySelector('input[data-source="orders"]'), box=document.getElementById('orderChannels');if(!input||!box)return;
+ box.replaceChildren();
+ for(let file of input.files){let label=document.createElement('label');label.style.display='block';label.style.margin='6px 0';label.textContent=file.name+' 渠道（可选，优先读取报表 Store Name / Channel）：';let field=document.createElement('input');field.type='text';field.placeholder='如 CastleGate / Dropship';field.style.width='180px';label.append(field);box.append(label)}
+}
+$('#importAll').addEventListener('click',async()=>{
+ let btn=$('#importAll'), status=$('#importStatus'), inputs=$('input[data-source]'), channels=[...document.querySelectorAll('#orderChannels input')];
+ let jobs=inputs.flatMap(input=>[...input.files].map((file,i)=>[input.dataset.source,file,input.dataset.source==='orders'?(channels[i]?.value||''):'']));
+ if(!jobs.length){status.textContent='请先选择源文件';return}
+ btn.disabled=true;let successes=[],failures=[];
+ try{
+ for(let [sourceName,file,channel] of jobs){status.textContent='正在导入 '+(successes.length+failures.length+1)+'/'+jobs.length+'：'+file.name;
+ try{let result=await postFile(sourceName,file,channel);successes.push(file.name+'：'+result.rows+' 行'+(result.added===undefined?'':'（新增 '+result.added+'、更新 '+result.updated+'、重复 '+result.duplicates+'）'))}
+ catch(e){failures.push(file.name+'：'+e.message)}}
+ await loadData();
+ status.textContent='成功 '+successes.length+' / '+jobs.length+'；'+successes.join('；')+(failures.length?'；失败：'+failures.join('；'):'。已保存并刷新');
+ if(!failures.length){inputs.forEach(i=>{i.value='';i.nextElementSibling.textContent='已提交导入'});orderChannelFields()}
+ }finally{btn.disabled=false}
+});
+$('input[data-source]').forEach(i=>i.addEventListener('change',()=>{i.nextElementSibling.textContent=[...i.files].map(f=>f.name).join('；')||'尚未选择文件';if(i.dataset.source==='orders')orderChannelFields()}));
+''' + html[end:]
     return html.encode("utf-8")
 
 class Handler(SimpleHTTPRequestHandler):
@@ -256,7 +373,8 @@ class Handler(SimpleHTTPRequestHandler):
         path=urlparse(self.path).path
         if path in ("/api/data","/api/health"):
             try:
-                store=load_store()
+                with STORE_LOCK:
+                    store=load_store()
                 if path=="/api/health":
                     sources=store.get("sources",{})
                     inv=sources.get("inventory_orders",{})
@@ -264,7 +382,7 @@ class Handler(SimpleHTTPRequestHandler):
                     summary={k:{"rows":len(v.get("rows",[])),"files":v.get("files",[])} for k,v in sources.items() if isinstance(v,dict)}
                     summary["inventory_orders"]={"order_months":len(inv.get("monthly_orders",{})),"order_rows":sum(len(x) for x in inv.get("monthly_orders",{}).values()),"inventory_rows":len(inv.get("inventory",[])),"aging_rows":len(inv.get("aging",[])),"files":inv.get("files",[])}
                     summary["advertising"]={"rows":len(ad.get("rows",[])),"files":ad.get("files",[])}
-                    return self.send_json({"ok":True,"store_exists":STORE.exists(),"store_bytes":STORE.stat().st_size if STORE.exists() else 0,"updated_at":store.get("updated_at"),"sources":summary,"recovery_notice":store.get("recovery_notice")})
+                    return self.send_json({"ok":True,"version":VERSION,"store_exists":STORE.exists(),"store_bytes":STORE.stat().st_size if STORE.exists() else 0,"updated_at":store.get("updated_at"),"sources":summary,"recovery_notice":store.get("recovery_notice")})
                 return self.send_json(store)
             except Exception as e:
                 return self.send_json({"ok":False,"error":str(e),"store_exists":STORE.exists(),"store_path":str(STORE)},500)
@@ -282,16 +400,29 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
     def do_POST(self):
         path=urlparse(self.path).path
-        length=int(self.headers.get("Content-Length","0"))
-        raw=self.rfile.read(length)
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<length<=200*1024*1024: raise ValueError("文件为空或超过 200 MB，请拆分后导入")
+            self.connection.settimeout(180)
+            raw=self.rfile.read(length)
+            if len(raw)!=length: raise ValueError("上传未完成，请重新选择文件")
+        except Exception as e:
+            print("[Wayfair] Upload read error:",str(e),flush=True)
+            return self.send_json({"ok":False,"error":str(e)},400)
         if path.startswith("/api/import/"):
             source=path.rsplit("/",1)[-1]
-            filename=unquote(self.headers.get("X-Filename","upload.xlsx"))
+            params=parse_qs(urlparse(self.path).query)
+            filename=params.get("filename",[unquote(self.headers.get("X-Filename","upload.xlsx"))])[0]
+            channel=params.get("channel",[""])[0]
+            print(f"[Wayfair] Import {source}: {filename} ({length} bytes)",flush=True)
             try:
-                result=import_file(source,filename,raw)
+                with STORE_LOCK:
+                    result=import_file(source,filename,raw,channel)
+                print(f"[Wayfair] Saved: {result['rows']} rows",flush=True)
                 return self.send_json({"ok":True,**result})
             except Exception as e:
-                return self.send_json({"ok":False,"error":str(e)},400)
+                traceback.print_exc()
+                return self.send_json({"ok":False,"error":str(e) or type(e).__name__},400)
         if path=="/api/screenshots":
             name=unquote(self.headers.get("X-Filename","screenshot.png"))
             ext=Path(name).suffix.lower()
@@ -300,8 +431,9 @@ class Handler(SimpleHTTPRequestHandler):
             safe=re.sub(r"[^A-Za-z0-9._-]+","_",Path(name).name)
             out=target/(hashlib.sha1(raw).hexdigest()[:10]+"_"+safe)
             out.write_bytes(raw)
-            store=load_store(); store.setdefault("screenshots",[]).append({"name":name,"path":str(out.relative_to(ROOT)),"bytes":len(raw)})
-            save_store(store)
+            with STORE_LOCK:
+                store=load_store(); store.setdefault("screenshots",[]).append({"name":name,"path":str(out.relative_to(ROOT)),"bytes":len(raw)})
+                save_store(store)
             return self.send_json({"ok":True,"filename":name,"bytes":len(raw)})
         return self.send_json({"ok":False,"error":"unknown endpoint"},404)
 
